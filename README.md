@@ -103,19 +103,29 @@ The default set of measurements that is performed by the engine is:
 
 ```js
 [
-  { type: 'latency', numPackets: 1 }, // initial latency estimation
+  { type: 'latency', numPackets: 2 }, // initial TTFB estimation
   { type: 'download', bytes: 1e5, count: 1, bypassMinDuration: true }, // initial download estimation
   { type: 'latency', numPackets: 20 },
   { type: 'download', bytes: 1e5, count: 9 },
+  { type: 'latency', numPackets: 2 },
   { type: 'download', bytes: 1e6, count: 8 },
+  { type: 'latency', numPackets: 2 },
   { type: 'upload', bytes: 1e5, count: 8 },
+  { type: 'latency', numPackets: 2 },
   { type: 'upload', bytes: 1e6, count: 6 },
+  { type: 'latency', numPackets: 2 },
   { type: 'download', bytes: 1e7, count: 6 },
+  { type: 'latency', numPackets: 2 },
   { type: 'upload', bytes: 1e7, count: 4 },
+  { type: 'latency', numPackets: 2 },
   { type: 'download', bytes: 2.5e7, count: 4 },
+  { type: 'latency', numPackets: 2 },
   { type: 'upload', bytes: 2.5e7, count: 4 },
+  { type: 'latency', numPackets: 2 },
   { type: 'download', bytes: 1e8, count: 3 },
+  { type: 'latency', numPackets: 2 },
   { type: 'upload', bytes: 5e7, count: 3 },
+  { type: 'latency', numPackets: 2 },
   { type: 'download', bytes: 2.5e8, count: 2 }
 ]
 ```
