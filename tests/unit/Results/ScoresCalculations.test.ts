@@ -106,6 +106,20 @@ describe('ScoresCalculations', () => {
       expect(scores.streaming).toBeDefined();
     });
 
+    it.each(['downLoadedLatency', 'upLoadedLatency'])(
+      'scores the latency increase when only %s was measured',
+      loadedLatency => {
+        const calc = createScoresCalc();
+        const scores = calc.getScores({
+          latency: 5, // 20 points
+          packetLoss: 0, // 10 points
+          [loadedLatency]: 1005 // loadedLatencyIncrease = 1000 => -20 points
+        });
+
+        expect(scores.gaming.points).toBe(10);
+      }
+    );
+
     it('leaves omitted packetLoss out of every experience', () => {
       const calc = createScoresCalc();
       const scores = calc.getScores(
