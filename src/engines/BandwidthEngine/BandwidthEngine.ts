@@ -375,7 +375,7 @@ class BandwidthMeasurementEngine implements Engine {
     this.#fetchOptions = v;
   }
 
-  finishRequestDuration: number = 1000; // download/upload duration (ms) to reach for stopping further measurements
+  finishRequestDuration: number = 1000; // download/upload duration (ms) to reach for stopping further measurements; 0 or less disables it
   #abortRequestDuration: number = 0; // request duration (ms) after which a request is aborted and skipped
   get abortRequestDuration(): number {
     return this.#abortRequestDuration;
@@ -544,6 +544,7 @@ class BandwidthMeasurementEngine implements Engine {
       // Finished current measurement
       const finished = this.#finished;
       if (
+        this.finishRequestDuration > 0 &&
         this.#minDuration > this.finishRequestDuration &&
         !meas.bypassMinDuration
       ) {

@@ -157,7 +157,8 @@ export interface Config {
   loadedLatencyThrottle: number;
   /**
    * Per-request duration threshold (ms) that, once reached, stops further
-   * measurement rounds of that bandwidth type. Default: `1000`.
+   * measurement rounds of that bandwidth type. `0` or less disables it, so
+   * every step runs. Default: `1000`.
    */
   bandwidthFinishRequestDuration: number;
   /**

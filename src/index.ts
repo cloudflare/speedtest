@@ -815,6 +815,7 @@ class MeasurementEngine {
             const reachedEndOfMsmType =
               isLastMsmOfType ||
               (!msmConfig.bypassMinDuration &&
+                this.#config.bandwidthFinishRequestDuration > 0 &&
                 durations.length > 0 &&
                 Math.min(...durations) >
                   this.#config.bandwidthFinishRequestDuration);
