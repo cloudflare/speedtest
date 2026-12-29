@@ -3,8 +3,9 @@ import logAimResults from '../../../src/logging/logFinalResults.ts';
 import type Results from '../../../src/Results';
 
 /** Minimal Results stub — logAimResults only calls these getters. */
-const makeResults = (): Results =>
+const makeResults = (raw: Partial<Results['raw']> = {}): Results =>
   ({
+    raw,
     getUnloadedLatencyPoints: () => [],
     getDownloadBandwidthPoints: () => [],
     getUploadBandwidthPoints: () => [],
@@ -47,6 +48,41 @@ describe('logAimResults', () => {
     // The module's main job is formatting logData — assert it lands in the body.
     const body = JSON.parse(init.body);
     expect(body.totalDurationMs).toBe(1234);
+  });
+
+  it.each([
+    ['session=abc', 'session=abc&stopped=timelimit'],
+    [undefined, 'stopped=timelimit']
+  ])(
+    'adds stopped=timelimit to sessionId %s when the time limit ended the test',
+    async (sessionId, expected) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(new Response('{}', { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await logAimResults(makeResults({ stopped: 'timelimit' }), {
+        ...config,
+        sessionId
+      });
+
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).sessionId).toBe(
+        expected
+      );
+    }
+  );
+
+  it('sends sessionId as is when the test ran to completion', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await logAimResults(makeResults(), { ...config, sessionId: 'session=abc' });
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).sessionId).toBe(
+      'session=abc'
+    );
   });
 
   it('includes credentials when configured', async () => {

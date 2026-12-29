@@ -310,12 +310,29 @@ class MeasurementEngine {
     if (!(limit > 0) || !this.#running || this.#finished) return;
 
     this.#abortTestTimeout = setTimeout(
-      () =>
-        this.#endTest(
-          `Test aborted. Test exceeded abortTestDuration (${this.#config.abortTestDuration}ms)`
-        ),
+      () => this.#stopAtTimeLimit(),
       Math.max(0, limit - this.#accumulatedRuntimeMs)
     );
+  }
+
+  // A normal end, not an error: steps keep what they measured, unfinished
+  #stopAtTimeLimit(): void {
+    const type = this.#curType();
+    const msmResults = this.#curTypeResults();
+    // A partial packet loss ratio counts replies still in flight as lost
+    if (
+      (type === 'packetLoss' || type === 'packetLossUnderLoad') &&
+      msmResults &&
+      !msmResults.finished
+    ) {
+      msmResults.results = {};
+      msmResults.error = `Test reached abortTestDuration (${this.#config.abortTestDuration}ms) while measuring packet loss`;
+    }
+    this.#destroyCurEngine();
+    this.#curMsmIdx = this.#config.measurements.length;
+    this.#results.raw.stopped = 'timelimit';
+    this.#setRunning(false);
+    this.#setFinished(true);
   }
 
   #reportErrorAndContinue(...error: [message: string, status?: number]): void {
