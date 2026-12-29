@@ -78,8 +78,8 @@ const customResultTypes: Record<
     measurements.latency &&
     (measurements.downLoadedLatency || measurements.upLoadedLatency)
       ? Math.max(
-          measurements.downLoadedLatency as number,
-          measurements.upLoadedLatency as number
+          measurements.downLoadedLatency ?? 0,
+          measurements.upLoadedLatency ?? 0
         ) - (measurements.latency as number)
       : undefined
 };
