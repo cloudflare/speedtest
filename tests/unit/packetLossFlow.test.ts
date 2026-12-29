@@ -4,6 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const instances: {
   onFinished: () => void;
   onCredentialsFailure: (error: string) => void;
+  onMsgReceived: () => void;
+  results: Record<string, unknown>;
 }[] = [];
 let throwOnCreate = false;
 vi.mock('../../src/engines/PacketLossEngine', () => ({
@@ -34,8 +36,9 @@ const perfEntry = () => ({
   nextHopProtocol: 'h2'
 });
 
-const createEngine = () =>
+const createEngine = (options: { abortTestDuration?: number } = {}) =>
   new SpeedTest({
+    ...options,
     autoStart: false,
     logAimApiUrl: null,
     logMeasurementApiUrl: null,
@@ -146,5 +149,28 @@ describe('SpeedTest packet loss phase', () => {
     // The download must wait for the restarted run's own packet loss error
     expect(errorsAtDownload).toBe(2);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a packet loss result cut short by the time limit', async () => {
+    const engine = createEngine({ abortTestDuration: 20 });
+    const finished = new Promise<InstanceType<typeof SpeedTest>['results']>(
+      resolve => (engine.onFinish = resolve)
+    );
+    engine.play();
+    // Replies still in flight count as lost in the running totals
+    instances[0].results = {
+      totalMessages: 10,
+      numMessagesSent: 10,
+      packetLoss: 0.8,
+      lostMessages: []
+    };
+    instances[0].onMsgReceived();
+
+    const results = await finished;
+    expect(results.raw.stopped).toBe('timelimit');
+    expect(results.getPacketLoss()).toBeUndefined();
+    expect(results.getPacketLossDetails()).toEqual({
+      error: expect.stringContaining('abortTestDuration (20ms)')
+    });
   });
 });

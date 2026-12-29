@@ -30,7 +30,10 @@ interface LogConfig {
   apiUrl: string;
   /** Whether to include credentials in the request. */
   includeCredentials: boolean;
-  /** Session ID to include in the log payload. */
+  /**
+   * Session ID to include in the log payload. A test that reached
+   * `abortTestDuration` gets `stopped=timelimit` appended.
+   */
   sessionId: string | undefined;
   /** Token attributing this test, sent as an `Authorization` header. */
   authorization: AuthorizationOptions | null;
@@ -115,8 +118,14 @@ const logAimResults = async (
   results: Results,
   { apiUrl, includeCredentials, sessionId, authorization }: LogConfig
 ): Promise<AimLogResponse> => {
+  // How the run ended is only known now, so the page can't put it in sessionId
+  const { stopped } = results.raw;
   const logData: LogData = {
-    sessionId
+    sessionId: !stopped
+      ? sessionId
+      : sessionId
+        ? `${sessionId}&stopped=${stopped}`
+        : `stopped=${stopped}`
   };
   Object.entries(resultsParsers).forEach(([logK, [fn, parser]]) => {
     const resolvedParser: ParserFn = parser ?? ((d: unknown) => d);

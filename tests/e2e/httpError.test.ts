@@ -575,7 +575,7 @@ it('stops loaded-latency pings when the step ends after an aborted ping', async 
 });
 
 describe('abortTestDuration', () => {
-  it('aborts the request in flight and finishes with the results so far', async () => {
+  it('aborts the request in flight and ends normally with the results so far', async () => {
     mockPerformanceTiming();
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -611,13 +611,14 @@ describe('abortTestDuration', () => {
       engine.play();
     });
 
-    const message = 'Test aborted. Test exceeded abortTestDuration (100ms)';
     expect(signals).toHaveLength(1);
     expect(signals[0].aborted).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(errors).toEqual([message]);
-    expect(results.raw.error).toBe(message);
-    expect(results.raw.download).toMatchObject({ error: message });
+    expect(errors).toEqual([]);
+    expect(results.raw.stopped).toBe('timelimit');
+    expect(results.raw.error).toBeUndefined();
+    expect(results.raw.download).not.toHaveProperty('error');
+    expect(results.raw.download).toMatchObject({ finished: false });
     expect(results.getDownloadBandwidthPoints().map(d => d.bytes)).toEqual([
       1e5
     ]);
@@ -685,7 +686,7 @@ describe('abortTestDuration', () => {
     const finished = new Promise(resolve => (engine.onFinish = resolve));
     engine.play();
     await finished;
-    expect(engine.results.raw.error).toContain('abortTestDuration (500ms)');
+    expect(engine.results.raw.stopped).toBe('timelimit');
   });
 
   it('is disabled by a negative value', async () => {
@@ -701,7 +702,7 @@ describe('abortTestDuration', () => {
       engine.play();
     });
 
-    expect(results.raw.error).toBeUndefined();
+    expect(results.raw.stopped).toBeUndefined();
     expect(results.getDownloadBandwidthPoints()).toHaveLength(1);
   });
 
@@ -729,62 +730,14 @@ describe('abortTestDuration', () => {
       engine.onFinish = resolve;
       engine.play();
     });
-    expect(engine.results.raw.error).toBeDefined();
+    expect(engine.results.raw.stopped).toBe('timelimit');
 
     hang = false;
     await new Promise(resolve => {
       engine.onFinish = resolve;
       engine.restart();
     });
-    expect(engine.results.raw.error).toBeUndefined();
-    expect(engine.results.getDownloadBandwidthPoints()).toHaveLength(1);
-  });
-
-  it('runs a single new test when restarted from its onError', async () => {
-    mockPerformanceTiming();
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-
-    let hang = true;
-    const fetchMock = vi.fn(
-      (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-        hang
-          ? new Promise((_resolve, reject) =>
-              init!.signal!.addEventListener('abort', () =>
-                reject(new TypeError('Failed to fetch'))
-              )
-            )
-          : Promise.resolve(new Response('ok'))
-    );
-    window.fetch = fetchMock;
-
-    const engine = createEngine([{ type: 'download', bytes: 1e5, count: 1 }], {
-      abortTestDuration: 50
-    });
-    const errors: string[] = [];
-    engine.onError = message => {
-      errors.push(message);
-      hang = false;
-      engine.restart();
-      engine.play();
-    };
-    const onFinish = vi.fn();
-
-    await new Promise<void>(resolve => {
-      engine.onFinish = results => {
-        onFinish(results);
-        resolve();
-      };
-      engine.play();
-    });
-    await new Promise(resolve => setTimeout(resolve, 50));
-
-    expect(errors).toEqual([
-      'Test aborted. Test exceeded abortTestDuration (50ms)'
-    ]);
-    expect(onFinish).toHaveBeenCalledOnce();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(engine.results.raw.error).toBeUndefined();
+    expect(engine.results.raw.stopped).toBeUndefined();
     expect(engine.results.getDownloadBandwidthPoints()).toHaveLength(1);
   });
 
@@ -818,10 +771,46 @@ describe('abortTestDuration', () => {
     });
     await new Promise(resolve => setTimeout(resolve, 50));
 
-    expect(errors).toEqual([
-      'Test aborted. Test exceeded abortTestDuration (50ms)'
-    ]);
+    expect(errors).toEqual([]);
   });
+});
+
+it('runs a single new test when restarted from onError after a fatal error', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  // Three requests without resource timing entries end the first run through
+  // #endTest
+  const entries = vi.spyOn(performance, 'getEntriesByName').mockReturnValue([]);
+  window.fetch = vi.fn(async () => new Response('ok'));
+
+  const engine = createEngine([
+    { type: 'latency', numPackets: 3 },
+    { type: 'download', bytes: 1e5, count: 1 }
+  ]);
+  const errors: string[] = [];
+  engine.onError = message => {
+    errors.push(message);
+    entries.mockRestore();
+    mockPerformanceTiming();
+    engine.restart();
+    engine.play();
+  };
+  const onFinish = vi.fn();
+
+  await new Promise<void>(resolve => {
+    engine.onFinish = results => {
+      onFinish(results);
+      resolve();
+    };
+    engine.play();
+  });
+  await new Promise(resolve => setTimeout(resolve, 50));
+
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toContain('No resource timing entries');
+  expect(onFinish).toHaveBeenCalledOnce();
+  expect(engine.results.raw.error).toBeUndefined();
+  expect(engine.results.getDownloadBandwidthPoints()).toHaveLength(1);
 });
 
 it('ends the test when loaded latency gets no resource timing entries', async () => {

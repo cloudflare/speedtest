@@ -61,8 +61,14 @@ export type MeasurementType =
 export type RawResults = {
   /** Excluding paused time (ms). */
   totalDurationMs: number | undefined;
-  /** Why the test ended early, when it did (e.g. `abortTestDuration`). */
+  /** Why the test ended early after an error, when it did. */
   error?: string;
+  /**
+   * Set when the test reached `abortTestDuration`. Steps keep their results,
+   * and the one running at the time stays unfinished, except a packet loss
+   * step, which is errored as its partial ratio isn't meaningful.
+   */
+  stopped?: 'timelimit';
 } & { [type in MeasurementType]?: RawMeasurementEntry };
 
 // --- Re-exports for consumers ---

@@ -163,6 +163,7 @@ class MeasurementEngine {
       },
       this.#config.uploadApiUrl
     );
+    this.#liveTargets = this.#downloadApiUrls.map((_, i) => i);
     this.#results = new Results(this.#config);
     this.#config.autoStart && this.play();
   }
@@ -264,6 +265,8 @@ class MeasurementEngine {
   #optimalUploadChunkSize: number = DEFAULT_OPTIMAL_UPLOAD_SIZE;
   #downloadApiUrls: string[];
   #uploadApiUrls: string[];
+  // Indexes into the API URL lists of the targets still in use this run
+  #liveTargets: number[];
 
   /**
    * High-resolution timestamp (from performance.now()) of the test start or
@@ -310,12 +313,29 @@ class MeasurementEngine {
     if (!(limit > 0) || !this.#running || this.#finished) return;
 
     this.#abortTestTimeout = setTimeout(
-      () =>
-        this.#endTest(
-          `Test aborted. Test exceeded abortTestDuration (${this.#config.abortTestDuration}ms)`
-        ),
+      () => this.#stopAtTimeLimit(),
       Math.max(0, limit - this.#accumulatedRuntimeMs)
     );
+  }
+
+  // A normal end, not an error: steps keep what they measured, unfinished
+  #stopAtTimeLimit(): void {
+    const type = this.#curType();
+    const msmResults = this.#curTypeResults();
+    // A partial packet loss ratio counts replies still in flight as lost
+    if (
+      (type === 'packetLoss' || type === 'packetLossUnderLoad') &&
+      msmResults &&
+      !msmResults.finished
+    ) {
+      msmResults.results = {};
+      msmResults.error = `Test reached abortTestDuration (${this.#config.abortTestDuration}ms) while measuring packet loss`;
+    }
+    this.#destroyCurEngine();
+    this.#curMsmIdx = this.#config.measurements.length;
+    this.#results.raw.stopped = 'timelimit';
+    this.#setRunning(false);
+    this.#setFinished(true);
   }
 
   #reportErrorAndContinue(...error: [message: string, status?: number]): void {
@@ -375,6 +395,41 @@ class MeasurementEngine {
     );
   }
 
+  // A target that got no response is dropped for the rest of the run. With
+  // none left, the test ends, as every request would fail.
+  #dropUnreachableTarget(url: string): void {
+    if (this.#downloadApiUrls.length < 2) return;
+    const { origin } = new URL(url);
+    this.#liveTargets = this.#liveTargets.filter(
+      i =>
+        new URL(this.#downloadApiUrls[i], window.location.origin).origin !==
+        origin
+    );
+    if (!this.#liveTargets.length) {
+      this.#endTest('All measurement targets are unreachable', {
+        skipLog: true
+      });
+    }
+  }
+
+  /**
+   * API URLs of the live targets, by default from a random one, which a step
+   * sticks to while it's reachable.
+   */
+  #stepApiUrls(start = Math.floor(Math.random() * this.#liveTargets.length)): {
+    downloadApiUrl: string[];
+    uploadApiUrl: string[];
+  } {
+    const targets = [
+      ...this.#liveTargets.slice(start),
+      ...this.#liveTargets.slice(0, start)
+    ];
+    return {
+      downloadApiUrl: targets.map(i => this.#downloadApiUrls[i]),
+      uploadApiUrl: targets.map(i => this.#uploadApiUrls[i])
+    };
+  }
+
   #clear(): void {
     this.#destroyCurEngine();
 
@@ -387,6 +442,7 @@ class MeasurementEngine {
     this.#skipLog = false;
 
     this.#results.clear();
+    this.#liveTargets = this.#downloadApiUrls.map((_, i) => i);
     this.#accumulatedRuntimeMs = 0;
   }
 
@@ -403,6 +459,7 @@ class MeasurementEngine {
       engine.onParallelLatencyResult =
       engine.onParallelLatencyError =
       engine.onFatalError =
+      engine.onUnreachableUrl =
         () => {};
 
     const curType = this.#curType();
@@ -448,8 +505,9 @@ class MeasurementEngine {
     });
 
     const { estimatedServerTime } = this.#config;
-    const downloadApiUrl = this.#downloadApiUrls;
-    const uploadApiUrl = this.#uploadApiUrls;
+    // Only parallel transfers spread across the targets; the rest of the step
+    // sticks to one random target
+    const { downloadApiUrl, uploadApiUrl } = this.#stepApiUrls();
 
     let engine: Engine | undefined;
     switch (type) {
@@ -620,6 +678,7 @@ class MeasurementEngine {
           {
             downloadApiUrl,
             uploadApiUrl,
+            rotateApiUrls: false,
             estimatedServerTime,
             serverTimeDelta: this.#serverTimeDelta,
             logApiUrl: this.#config.logMeasurementApiUrl ?? undefined,
@@ -676,6 +735,7 @@ class MeasurementEngine {
         };
 
         // The engine skips the failed request and carries on with the step
+        engine.onUnreachableUrl = url => this.#dropUnreachableTarget(url);
         engine.onConnectionError = (e: unknown, status?: number) =>
           this.#onError(
             `Connection error while measuring latency: ${e}`,
@@ -702,6 +762,7 @@ class MeasurementEngine {
           const measureParallelLatency = this.#config[
             `measure${type === 'download' ? 'Down' : 'Up'}loadLoadedLatency`
           ] as boolean;
+          const spread = getParallelism({ parallel: msmConfig.parallel }) > 1;
 
           engine = new BandwidthEngine(
             [
@@ -713,6 +774,8 @@ class MeasurementEngine {
             {
               downloadApiUrl,
               uploadApiUrl,
+              rotateApiUrls: spread,
+              latencyApiUrl: downloadApiUrl,
               estimatedServerTime,
               serverTimeDelta: this.#serverTimeDelta,
               logApiUrl: this.#config.logMeasurementApiUrl ?? undefined,
@@ -815,6 +878,7 @@ class MeasurementEngine {
             const reachedEndOfMsmType =
               isLastMsmOfType ||
               (!msmConfig.bypassMinDuration &&
+                this.#config.bandwidthFinishRequestDuration > 0 &&
                 durations.length > 0 &&
                 Math.min(...durations) >
                   this.#config.bandwidthFinishRequestDuration);
@@ -853,6 +917,7 @@ class MeasurementEngine {
           };
 
           // The engine skips the failed request and carries on with the step
+          engine.onUnreachableUrl = url => this.#dropUnreachableTarget(url);
           engine.onConnectionError = (e: unknown, status?: number) =>
             this.#onError(
               `Connection error while measuring ${type}: ${e}`,

@@ -157,7 +157,8 @@ export interface Config {
   loadedLatencyThrottle: number;
   /**
    * Per-request duration threshold (ms) that, once reached, stops further
-   * measurement rounds of that bandwidth type. Default: `1000`.
+   * measurement rounds of that bandwidth type. `0` or less disables it, so
+   * every step runs. Default: `1000`.
    */
   bandwidthFinishRequestDuration: number;
   /**
@@ -174,8 +175,9 @@ export interface Config {
 
   /**
    * Maximum running time (ms, excluding paused time) of the whole test. When
-   * reached, the test ends with the results collected so far. `0` or less
-   * disables it. Default: `0`.
+   * reached, the test ends normally with the results collected so far, and
+   * `results.raw.stopped` is `'timelimit'`. `0` or less disables it.
+   * Default: `0`.
    */
   abortTestDuration: number;
 
