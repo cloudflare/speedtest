@@ -6,6 +6,13 @@ import {
 
 const MAX_RETRIES = 3;
 
+// Errors from a fetch that got no response, as opposed to one that failed later
+const noResponseErrors = new WeakSet<object>();
+const markNoResponse = (error: unknown): never => {
+  if (typeof error === 'object' && error !== null) noResponseErrors.add(error);
+  throw error;
+};
+
 class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -305,6 +312,11 @@ export interface BandwidthEngineOptions {
   estimatedServerTime?: number;
   serverTimeDelta?: number;
   authorization?: AuthorizationOptions | null;
+  /**
+   * Whether requests round-robin across the URLs. When `false`, they stick to
+   * the first URL, and move to the next one only if it's unreachable.
+   */
+  rotateApiUrls?: boolean;
 }
 
 const toUrlList = (url: string | string[] | undefined): string[] =>
@@ -327,7 +339,8 @@ class BandwidthMeasurementEngine implements Engine {
       throttleMs = 0,
       estimatedServerTime = 0,
       serverTimeDelta = 0,
-      authorization = null
+      authorization = null,
+      rotateApiUrls = true
     }: BandwidthEngineOptions = {}
   ) {
     if (!measurements) throw new Error('Missing measurements argument');
@@ -339,10 +352,13 @@ class BandwidthMeasurementEngine implements Engine {
 
     this.#measurements = measurements;
     this.#apis = { down: downloadApis, up: uploadApis };
-    this.#apiIdx = {
-      down: Math.floor(Math.random() * downloadApis.length),
-      up: Math.floor(Math.random() * uploadApis.length)
-    };
+    this.#rotateApiUrls = rotateApiUrls;
+    this.#apiIdx = rotateApiUrls
+      ? {
+          down: Math.floor(Math.random() * downloadApis.length),
+          up: Math.floor(Math.random() * uploadApis.length)
+        }
+      : { down: 0, up: 0 };
     this.#throttleMs = throttleMs;
     this.#estimatedServerTime = Math.max(0, estimatedServerTime);
     this.#serverTimeDelta = Math.max(0, serverTimeDelta);
@@ -424,6 +440,11 @@ class BandwidthMeasurementEngine implements Engine {
   set onFinished(f: (results: BandwidthEngineResults) => void) {
     this.#onFinished = f;
   }
+  #onUnreachableUrl: (url: string) => void = () => {}; // Invoked when a request gets no response, as opposed to an HTTP error
+  set onUnreachableUrl(f: (url: string) => void) {
+    this.#onUnreachableUrl = f;
+  }
+
   #onConnectionError: (error: string, status?: number) => void = () => {}; // Invoked when unable to get a response from the API
   set onConnectionError(f: (error: string, status?: number) => void) {
     this.#onConnectionError = f;
@@ -456,6 +477,7 @@ class BandwidthMeasurementEngine implements Engine {
   #measurements: BandwidthMeasurement[];
   #apis: Record<'down' | 'up', string[]>;
   #apiIdx: Record<'down' | 'up', number>;
+  #rotateApiUrls: boolean;
 
   #running: boolean = false;
   #finished: Record<string, boolean> = { down: false, up: false };
@@ -616,6 +638,7 @@ class BandwidthMeasurementEngine implements Engine {
     Promise.all(
       requests.map(({ url, fetchOpt }) =>
         fetch(url, { ...fetchOpt, signal })
+          .catch(markNoResponse)
           .then(r => {
             if (r.ok) return r;
             throw new HttpError(
@@ -834,7 +857,7 @@ class BandwidthMeasurementEngine implements Engine {
   #nextApiUrl(dir: 'down' | 'up'): string {
     const apis = this.#apis[dir];
     const url = apis[this.#apiIdx[dir] % apis.length];
-    this.#apiIdx[dir] += 1;
+    if (this.#rotateApiUrls) this.#apiIdx[dir] += 1;
     return url;
   }
 
@@ -914,6 +937,9 @@ class BandwidthMeasurementEngine implements Engine {
     }
 
     const status = error instanceof HttpError ? error.status : undefined;
+    if (typeof error === 'object' && error && noResponseErrors.has(error)) {
+      this.#dropUnreachableUrl(url);
+    }
     const message =
       status === 429
         ? `Connection failed to ${url}. Gave up after ${MAX_RETRIES} retries.`
@@ -921,6 +947,19 @@ class BandwidthMeasurementEngine implements Engine {
           ? `Connection failed to ${url}.`
           : `Request failed with ${status}: ${url}`;
     this.#skipFailedRequest(message, status);
+  }
+
+  // A host that couldn't be reached stays out of the rotation, unless it's the
+  // last one
+  #dropUnreachableUrl(url: string): void {
+    const { origin } = new URL(url);
+    for (const dir of ['down', 'up'] as const) {
+      const apis = this.#apis[dir].filter(
+        api => new URL(api, window.location.origin).origin !== origin
+      );
+      if (apis.length) this.#apis[dir] = apis;
+    }
+    this.#onUnreachableUrl(url);
   }
 
   // Reports a failed request and moves on, so one failure can't end the set

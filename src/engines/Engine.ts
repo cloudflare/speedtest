@@ -44,6 +44,9 @@ export interface Engine {
   /** Invoked when a parallel-latency request fails (bandwidth engines). */
   onParallelLatencyError?: (...args: any[]) => void;
 
+  /** Invoked with the URL of a request that couldn't reach its host (bandwidth engines). */
+  onUnreachableUrl?: (url: string) => void;
+
   pause?: () => void;
 
   play?: () => void;

@@ -8,6 +8,11 @@ import type {
 export interface ParallelLatencyOptions extends BandwidthEngineOptions {
   measureParallelLatency?: boolean;
   parallelLatencyThrottleMs?: number;
+  /**
+   * URLs for the latency pings, in order of preference, when not the download
+   * URLs. Pings stick to the first one that responds.
+   */
+  latencyApiUrl?: string | string[];
 }
 
 /**
@@ -22,6 +27,7 @@ class BandwidthWithParallelLatencyEngine extends BandwidthEngine {
     {
       measureParallelLatency = false,
       parallelLatencyThrottleMs = 100,
+      latencyApiUrl,
       downloadApiUrl,
       uploadApiUrl,
       estimatedServerTime = 0,
@@ -50,12 +56,13 @@ class BandwidthWithParallelLatencyEngine extends BandwidthEngine {
           }
         ],
         {
-          downloadApiUrl,
+          downloadApiUrl: latencyApiUrl ?? downloadApiUrl,
           uploadApiUrl,
           estimatedServerTime,
           serverTimeDelta,
           authorization,
-          throttleMs: parallelLatencyThrottleMs
+          throttleMs: parallelLatencyThrottleMs,
+          rotateApiUrls: latencyApiUrl === undefined
         }
       );
       this.#latencyEngine.qsParams = {
@@ -91,6 +98,11 @@ class BandwidthWithParallelLatencyEngine extends BandwidthEngine {
   set fetchOptions(fetchOptions: RequestInit) {
     super.fetchOptions = fetchOptions;
     this.#latencyEngine && (this.#latencyEngine.fetchOptions = fetchOptions);
+  }
+
+  set onUnreachableUrl(f: (url: string) => void) {
+    super.onUnreachableUrl = f;
+    this.#latencyEngine && (this.#latencyEngine.onUnreachableUrl = f);
   }
 
   get abortRequestDuration(): number {
